@@ -6,6 +6,7 @@ import jwt
 from jwt import InvalidTokenError
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
+from pwdlib.hashers.bcrypt import BcryptHasher
 
 from app.core.constants import (
     DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES,
@@ -18,7 +19,7 @@ from app.core.messages import (
 )
 from app.models.enums import TokenType
 
-password_hash = PasswordHash.recommended()
+password_hash = PasswordHash((BcryptHasher(),))
 DUMMY_PASSWORD_HASH = password_hash.hash("taskhub-dummy-password-verification")
 
 
@@ -110,7 +111,7 @@ def _decode_token(
         raise AuthenticationException(INVALID_TOKEN)
 
     subject = payload.get("sub")
-    if not isinstance(subject, str) or not subject.isdigit():
+    if not isinstance(subject, str) or not subject.isdecimal():
         raise AuthenticationException(INVALID_TOKEN)
 
     user_id = int(subject)
