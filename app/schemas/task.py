@@ -18,6 +18,7 @@ from app.core.constants import (
 from app.core.messages import DUE_DATE_PAST, FIELD_CANNOT_BE_NULL
 from app.models.enums import TaskPriority, TaskStatus
 from app.schemas.base import BaseSchema
+from app.schemas.label import LabelRead
 from app.schemas.pagination import Page, PaginationParams
 
 TaskTitle = Annotated[
@@ -94,6 +95,7 @@ class TaskRead(BaseSchema):
     due_date: datetime | None = None
     created_by: PositiveInt
     created_at: datetime
+    labels: list[LabelRead] = Field(default_factory=list)
 
     @field_serializer("due_date", "created_at", when_used="json")
     def serialize_datetime(self, v: datetime | None) -> str | None:
