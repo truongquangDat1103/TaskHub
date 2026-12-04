@@ -9,7 +9,6 @@ from app.core.exceptions import (
     NotFoundException,
 )
 from app.core.messages import (
-    CANNOT_ASSIGN_OWNER_ROLE,
     CANNOT_MODIFY_WORKSPACE_OWNER,
     CANNOT_REMOVE_WORKSPACE_OWNER,
     MEMBER_ALREADY_EXISTS,
@@ -43,15 +42,11 @@ class WorkspaceService:
         if user.role == UserRole.ADMIN:
             return
 
-        role = await self.repository.get_member_role(workspace.id, user.id)
+        role = await self.repository.get_effective_role(workspace.id, user.id)
         if role is None:
-            raise ForbiddenException(WORKSPACE_FORBIDDEN)
+            raise NotFoundException(WORKSPACE_NOT_FOUND)
 
-        if (
-            require_owner
-            and role != WorkspaceRole.OWNER
-            and workspace.owner_id != user.id
-        ):
+        if require_owner and role != WorkspaceRole.OWNER:
             raise ForbiddenException(WORKSPACE_FORBIDDEN)
 
     def _to_member_read(self, member: WorkspaceMember) -> WorkspaceMemberRead:
@@ -127,9 +122,6 @@ class WorkspaceService:
     async def add_member(
         self, workspace_id: int, payload: WorkspaceMemberCreate, user: User
     ) -> WorkspaceMemberRead:
-        if payload.role == WorkspaceRole.OWNER:
-            raise BadRequestException(CANNOT_ASSIGN_OWNER_ROLE)
-
         workspace = await self.repository.get(workspace_id)
         if workspace is None:
             raise NotFoundException(WORKSPACE_NOT_FOUND)
@@ -153,9 +145,6 @@ class WorkspaceService:
         payload: WorkspaceMemberUpdate,
         user: User,
     ) -> WorkspaceMemberRead:
-        if payload.role == WorkspaceRole.OWNER and target_user_id != user.id:
-            raise BadRequestException(CANNOT_ASSIGN_OWNER_ROLE)
-
         workspace = await self.repository.get(workspace_id)
         if workspace is None:
             raise NotFoundException(WORKSPACE_NOT_FOUND)
@@ -165,11 +154,8 @@ class WorkspaceService:
         if member is None:
             raise NotFoundException(MEMBER_NOT_FOUND)
 
-        if workspace.owner_id == target_user_id and payload.role != WorkspaceRole.OWNER:
+        if workspace.owner_id == target_user_id:
             raise BadRequestException(CANNOT_MODIFY_WORKSPACE_OWNER)
-
-        if workspace.owner_id != target_user_id and payload.role == WorkspaceRole.OWNER:
-            raise BadRequestException(CANNOT_ASSIGN_OWNER_ROLE)
 
         member = await self.repository.update_member_role(member, payload.role)
         return self._to_member_read(member)

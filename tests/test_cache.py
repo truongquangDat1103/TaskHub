@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.dependencies import get_redis_client
-from app.core.security import create_access_token
 from app.db.session import create_database_engine
 from app.main import app
 from app.models import Project
@@ -19,12 +18,7 @@ from app.models.enums import ProjectStatus, TaskPriority, TaskStatus
 from app.repositories.task import TaskRepository
 from app.schemas.task import ProjectTaskQuery
 from app.services.cache import TaskCacheService
-from tests.conftest import TEST_JWT_SECRET
-
-
-def auth_headers(user_id: int = 1) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import TEST_JWT_SECRET, auth_headers
 
 
 class FakeAsyncRedis:
@@ -188,7 +182,7 @@ def test_rbac_still_enforced_when_cached(
 
     # Non-member (user 2) must still get 403 even though cache is populated
     res_forbidden = client.get("/api/v1/projects/1/tasks", headers=auth_headers(2))
-    assert res_forbidden.status_code == 403
+    assert res_forbidden.status_code == 404
 
 
 def test_cache_invalidation_on_task_label_and_project_mutations(
@@ -238,9 +232,9 @@ def test_cache_invalidation_on_task_label_and_project_mutations(
     # 1. Create task in project 1 invalidates project 1 only
     warm_all()
     t2 = client.post(
-        "/api/v1/tasks",
+        "/api/v1/projects/1/tasks",
         headers=auth_headers(1),
-        json={"title": "Task 2", "project_id": 1},
+        json={"title": "Task 2"},
     ).json()
     assert not any(k.startswith("tasks:project:1:") for k in fake_redis.store)
     assert any(k.startswith("tasks:project:2:") for k in fake_redis.store)

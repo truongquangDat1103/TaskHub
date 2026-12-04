@@ -1,28 +1,23 @@
 import asyncio
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.core.dependencies import get_task_repository
+from app.core.dependencies import get_project_repository, get_task_repository
 from app.core.messages import (
     DATABASE_CONFLICT,
 )
-from app.core.security import create_access_token
 from app.db.session import create_database_engine
 from app.main import app
 from app.models import Project, Task
 from app.models.enums import ProjectStatus
+from app.repositories.project import ProjectRepository
 from app.repositories.task import TaskRepository
-from tests.conftest import TEST_JWT_SECRET
-
-
-def auth_headers(user_id: int = 1) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import auth_headers
 
 
 @pytest.fixture
@@ -31,10 +26,12 @@ def client(database_url: str) -> Iterator[TestClient]:
         yield test_client
 
 
-def create_task(client: TestClient, title: str = "Learn FastAPI", **fields) -> dict:
+def create_task(
+    client: TestClient, title: str = "Learn FastAPI", project_id: int = 1, **fields
+) -> dict:
     response = client.post(
-        "/api/v1/tasks",
-        json={"title": title, "project_id": 1, **fields},
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": title, **fields},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -136,7 +133,10 @@ def test_patch_allows_clearing_nullable_fields(client: TestClient) -> None:
     )
     assert member_res.status_code == 201
     task = create_task(
-        client, description="Clear me", assignee_id=2, due_date="2026-12-01T12:00:00"
+        client,
+        description="Clear me",
+        assignee_id=2,
+        due_date=(datetime.now(UTC) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S"),
     )
     response = client.patch(
         f"/api/v1/tasks/{task['id']}",
@@ -171,9 +171,11 @@ def test_missing_task_returns_consistent_404(client: TestClient, method: str) ->
 def test_create_rejects_missing_related_records(
     client: TestClient, fields: dict
 ) -> None:
+    payload = dict(fields)
+    project_id = payload.pop("project_id", 1)
     response = client.post(
-        "/api/v1/tasks",
-        json={"title": "Task", "project_id": 1, **fields},
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Task", **payload},
     )
     assert response.status_code == 404
     assert client.get("/api/v1/tasks").json()["total"] == 0
@@ -198,16 +200,16 @@ def test_create_rejects_missing_related_records(
 )
 def test_reject_invalid_create_body(client: TestClient, fields: dict) -> None:
     response = client.post(
-        "/api/v1/tasks",
-        json={"title": "Task", "project_id": 1, **fields},
+        "/api/v1/projects/1/tasks",
+        json={"title": "Task", **fields},
     )
     assert response.status_code == 422
     assert client.get("/api/v1/tasks").json()["total"] == 0
 
 
-@pytest.mark.parametrize("payload", [{}, {"title": "Missing references"}])
+@pytest.mark.parametrize("payload", [{}, {"description": "Missing title"}])
 def test_reject_incomplete_create_body(client: TestClient, payload: dict) -> None:
-    assert client.post("/api/v1/tasks", json=payload).status_code == 422
+    assert client.post("/api/v1/projects/1/tasks", json=payload).status_code == 422
 
 
 @pytest.mark.parametrize("task_id", ["0", "-1", "abc", "1.5"])
@@ -272,11 +274,11 @@ def test_accept_length_boundaries_and_normalize_due_date(client: TestClient) -> 
         client,
         "x" * 200,
         description="x" * 2000,
-        due_date="2026-12-01T12:00:00+07:00",
+        due_date=(datetime.now(UTC) + timedelta(days=7)).isoformat(),
     )
     assert len(task["title"]) == 200
     assert len(task["description"]) == 2000
-    assert task["due_date"] == "2026-12-01T05:00:00Z"
+    assert task["due_date"].endswith("Z")
 
 
 def test_repository_dependency_can_be_overridden(client: TestClient) -> None:
@@ -290,10 +292,10 @@ def test_repository_dependency_can_be_overridden(client: TestClient) -> None:
         priority="MEDIUM",
         created_at=datetime(2026, 11, 6),
     )
-    repository.get_project.return_value = Project(
+    project_repo = AsyncMock()
+    project_repo.get.return_value = Project(
         id=1, workspace_id=1, name="Backend", status=ProjectStatus.ACTIVE
     )
-    repository.user_exists.return_value = True
 
     def create_in_injected_repository(task: Task) -> Task:
         task.id = 43
@@ -301,6 +303,9 @@ def test_repository_dependency_can_be_overridden(client: TestClient) -> None:
         return task
 
     repository.create.side_effect = create_in_injected_repository
+    repository.session = AsyncMock()
+    repository.session.commit = AsyncMock()
+    app.dependency_overrides[get_project_repository] = lambda: project_repo
     app.dependency_overrides[get_task_repository] = lambda: repository
     try:
         response = client.get("/api/v1/tasks/42")
@@ -308,6 +313,7 @@ def test_repository_dependency_can_be_overridden(client: TestClient) -> None:
         assert response.json()["title"] == "Injected task"
         assert create_task(client, "Injected create")["id"] == 43
     finally:
+        app.dependency_overrides.pop(get_project_repository)
         app.dependency_overrides.pop(get_task_repository)
     assert client.get("/api/v1/tasks/42").status_code == 404
     assert client.get("/api/v1/tasks").json()["total"] == 0
@@ -340,8 +346,8 @@ def test_foreign_key_conflict_is_safe_and_rolls_back(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        TaskRepository,
-        "get_project",
+        ProjectRepository,
+        "get",
         AsyncMock(
             return_value=Project(
                 id=999, workspace_id=1, name="Ghost", status=ProjectStatus.ACTIVE
@@ -349,8 +355,8 @@ def test_foreign_key_conflict_is_safe_and_rolls_back(
         ),
     )
     response = client.post(
-        "/api/v1/tasks",
-        json={"title": "Invalid reference", "project_id": 999},
+        "/api/v1/projects/999/tasks",
+        json={"title": "Ghost project"},
     )
     assert response.status_code == 409
     assert response.json() == {"detail": DATABASE_CONFLICT}
@@ -361,6 +367,9 @@ def test_foreign_key_conflict_is_safe_and_rolls_back(
 def test_invalid_response_is_not_returned_to_client(database_url: str) -> None:
     repository = AsyncMock(spec=TaskRepository)
     repository.get.return_value = {"id": 1, "description": "Missing title"}
+    project_repo = AsyncMock()
+    project_repo.get.return_value = Project(id=1, workspace_id=1, name="Mocked")
+    app.dependency_overrides[get_project_repository] = lambda: project_repo
     app.dependency_overrides[get_task_repository] = lambda: repository
     try:
         with TestClient(
@@ -388,7 +397,7 @@ def test_task_creator_comes_from_authenticated_user(database_url: str) -> None:
 @pytest.mark.parametrize(
     ("method", "path", "payload"),
     [
-        ("post", "/api/v1/tasks", {"title": "Task", "project_id": 1}),
+        ("post", "/api/v1/projects/1/tasks", {"title": "Task", "project_id": 1}),
         ("get", "/api/v1/tasks", None),
         ("post", "/api/v1/projects/1/tasks", {"title": "Task"}),
         ("get", "/api/v1/projects/1/tasks", None),

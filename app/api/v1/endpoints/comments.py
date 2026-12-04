@@ -1,7 +1,8 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.api.params import CommentID, TaskID
 from app.core.dependencies import CurrentUserDep, get_comment_service
 from app.core.messages import (
     COMMENT_FORBIDDEN,
@@ -10,13 +11,17 @@ from app.core.messages import (
     PROJECT_ARCHIVED,
     TASK_NOT_FOUND,
 )
-from app.schemas.comment import CommentCreate, CommentRead
+from app.schemas.comment import (
+    CommentCreate,
+    CommentPage,
+    CommentRead,
+    CommentUpdate,
+)
+from app.schemas.pagination import PaginationParams
 from app.services.comment import CommentService
 
 router = APIRouter(tags=["Comments"])
 CommentServiceDep = Annotated[CommentService, Depends(get_comment_service)]
-TaskID = Annotated[int, Path(gt=0, description="Task ID")]
-CommentID = Annotated[int, Path(gt=0, description="Comment ID")]
 
 
 @router.post(
@@ -43,7 +48,7 @@ async def create_comment(
 
 @router.get(
     "/tasks/{task_id}/comments",
-    response_model=list[CommentRead],
+    response_model=CommentPage,
     summary="List comments on a task",
     responses={
         401: {"description": NOT_AUTHENTICATED},
@@ -53,11 +58,32 @@ async def create_comment(
 )
 async def list_task_comments(
     task_id: TaskID,
+    pagination: Annotated[PaginationParams, Query()],
     current_user: CurrentUserDep,
     service: CommentServiceDep,
-) -> list[CommentRead]:
-    comments = await service.list_by_task(task_id, current_user)
-    return [CommentRead.model_validate(comment) for comment in comments]
+) -> CommentPage:
+    return await service.list_by_task(task_id, pagination, current_user)
+
+
+@router.patch(
+    "/comments/{comment_id}",
+    response_model=CommentRead,
+    summary="Update a comment",
+    responses={
+        400: {"description": PROJECT_ARCHIVED},
+        401: {"description": NOT_AUTHENTICATED},
+        403: {"description": COMMENT_FORBIDDEN},
+        404: {"description": COMMENT_NOT_FOUND},
+    },
+)
+async def update_comment(
+    comment_id: CommentID,
+    payload: CommentUpdate,
+    current_user: CurrentUserDep,
+    service: CommentServiceDep,
+) -> CommentRead:
+    comment = await service.update(comment_id, payload, current_user)
+    return CommentRead.model_validate(comment)
 
 
 @router.delete(

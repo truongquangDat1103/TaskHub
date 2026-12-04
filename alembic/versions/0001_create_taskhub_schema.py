@@ -155,9 +155,12 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_labels")),
-        sa.UniqueConstraint(
-            "project_id", "name", name=op.f("uq_labels_project_id_name")
-        ),
+    )
+    op.create_index(
+        "uq_labels_project_id_lower_name",
+        "labels",
+        ["project_id", sa.text("lower(name)")],
+        unique=True,
     )
     op.create_table(
         "tasks",
@@ -285,6 +288,7 @@ def downgrade() -> None:
     op.drop_table("task_labels")
     op.drop_table("comments")
     op.drop_table("tasks")
+    op.drop_index("uq_labels_project_id_lower_name", table_name="labels")
     op.drop_table("labels")
     op.drop_table("workspace_members")
     op.drop_table("projects")

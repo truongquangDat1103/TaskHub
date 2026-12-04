@@ -8,6 +8,7 @@ from app.core.constants import (
     COMMENT_CONTENT_MIN_LENGTH,
 )
 from app.schemas.base import BaseSchema
+from app.schemas.pagination import Page
 
 CommentContent = Annotated[
     str,
@@ -16,13 +17,15 @@ CommentContent = Annotated[
 
 
 class CommentCreate(BaseSchema):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    content: CommentContent
 
+
+class CommentUpdate(BaseSchema):
     content: CommentContent
 
 
 class CommentRead(BaseSchema):
-    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
+    model_config = ConfigDict(from_attributes=True)
 
     id: PositiveInt
     task_id: PositiveInt
@@ -36,3 +39,6 @@ class CommentRead(BaseSchema):
         if value.tzinfo is None:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
+
+
+CommentPage = Page[CommentRead]

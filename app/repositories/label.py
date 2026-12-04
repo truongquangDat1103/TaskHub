@@ -1,8 +1,12 @@
+from typing import Any
+
 from sqlalchemy import delete, func, insert, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Label, task_labels
 from app.repositories.base import BaseRepository
+from app.schemas.pagination import PaginationParams
 
 
 class LabelRepository(BaseRepository[Label]):
@@ -14,6 +18,16 @@ class LabelRepository(BaseRepository[Label]):
             select(Label).where(Label.project_id == project_id).order_by(Label.id)
         )
         return list(await self.session.scalars(statement))
+
+    async def paginate_by_project(
+        self,
+        project_id: int,
+        *,
+        pagination: PaginationParams | None = None,
+    ) -> tuple[list[Label], int]:
+        return await self.paginate(
+            Label.project_id == project_id, pagination=pagination
+        )
 
     async def get_by_project_and_name(self, project_id: int, name: str) -> Label | None:
         statement = select(Label).where(
@@ -48,11 +62,12 @@ class LabelRepository(BaseRepository[Label]):
         )
         await self.session.flush()
 
-    async def detach_from_task(self, task_id: int, label_id: int) -> None:
-        await self.session.execute(
+    async def detach_from_task(self, task_id: int, label_id: int) -> bool:
+        result: CursorResult[Any] = await self.session.execute(  # type: ignore[assignment]
             delete(task_labels).where(
                 task_labels.c.task_id == task_id,
                 task_labels.c.label_id == label_id,
             )
         )
         await self.session.flush()
+        return (result.rowcount or 0) > 0

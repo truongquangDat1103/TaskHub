@@ -30,11 +30,9 @@ class EmailService:
         }
         self.sent_emails.append(message)
         logger.info(
-            "Background Task: Notification email dispatched to %s for task #%d '%s' by %s",
-            to_email,
+            "Background Task: Notification email dispatched for task #%d in project #%d",
             task_id,
-            task_title,
-            assigner_name,
+            project_id,
         )
 
 

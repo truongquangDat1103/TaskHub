@@ -8,20 +8,13 @@ from app.core.messages import (
     NOT_AUTHENTICATED,
     PROJECT_FORBIDDEN,
     PROJECT_NOT_FOUND,
-    WORKSPACE_FORBIDDEN,
     WORKSPACE_NOT_FOUND,
 )
-from app.core.security import create_access_token
 from app.db.session import create_database_engine
 from app.main import app
 from app.models import Project, Task, User, WorkspaceMember
 from app.models.enums import ProjectStatus, UserRole, WorkspaceRole
-from tests.conftest import TEST_JWT_SECRET, TEST_PASSWORD_HASH
-
-
-def auth_headers(user_id: int) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import TEST_PASSWORD_HASH, auth_headers
 
 
 @pytest.fixture
@@ -190,8 +183,8 @@ def test_create_project_rbac(client: TestClient, setup_roles: None) -> None:
         headers=auth_headers(2),
         json={"name": "Hacked Project"},
     )
-    assert res_non_member.status_code == 403
-    assert res_non_member.json() == {"detail": WORKSPACE_FORBIDDEN}
+    assert res_non_member.status_code == 404
+    assert res_non_member.json() == {"detail": WORKSPACE_NOT_FOUND}
 
     # Viewer (user 5) gets 403
     res_viewer = client.post(
@@ -233,8 +226,8 @@ def test_list_projects_rbac_and_filters(client: TestClient, setup_roles: None) -
         "/api/v1/workspaces/1/projects",
         headers=auth_headers(2),
     )
-    assert res_non_member.status_code == 403
-    assert res_non_member.json() == {"detail": WORKSPACE_FORBIDDEN}
+    assert res_non_member.status_code == 404
+    assert res_non_member.json() == {"detail": WORKSPACE_NOT_FOUND}
 
     # Viewer (user 5) can list projects
     res_viewer = client.get(
@@ -242,7 +235,7 @@ def test_list_projects_rbac_and_filters(client: TestClient, setup_roles: None) -
         headers=auth_headers(5),
     )
     assert res_viewer.status_code == 200
-    projects = res_viewer.json()
+    projects = res_viewer.json()["items"]
     assert isinstance(projects, list)
     assert len(projects) >= 1
     assert any(p["name"] == "Backend" for p in projects)
@@ -261,7 +254,7 @@ def test_list_projects_rbac_and_filters(client: TestClient, setup_roles: None) -
         params={"status": "ACTIVE"},
     )
     assert res_active.status_code == 200
-    assert all(p["status"] == "ACTIVE" for p in res_active.json())
+    assert all(p["status"] == "ACTIVE" for p in res_active.json()["items"])
 
     # Filter status=ARCHIVED
     res_archived = client.get(
@@ -270,14 +263,16 @@ def test_list_projects_rbac_and_filters(client: TestClient, setup_roles: None) -
         params={"status": "ARCHIVED"},
     )
     assert res_archived.status_code == 200
-    assert any(p["id"] == 1 and p["status"] == "ARCHIVED" for p in res_archived.json())
+    assert any(
+        p["id"] == 1 and p["status"] == "ARCHIVED" for p in res_archived.json()["items"]
+    )
 
 
 def test_get_project_rbac(client: TestClient, setup_roles: None) -> None:
     # Non-member (user 2) gets 403
     res_non_member = client.get("/api/v1/projects/1", headers=auth_headers(2))
-    assert res_non_member.status_code == 403
-    assert res_non_member.json() == {"detail": PROJECT_FORBIDDEN}
+    assert res_non_member.status_code == 404
+    assert res_non_member.json() == {"detail": PROJECT_NOT_FOUND}
 
     # Viewer (user 5) gets 200
     res_viewer = client.get("/api/v1/projects/1", headers=auth_headers(5))
@@ -300,8 +295,8 @@ def test_update_project_and_archive_rbac(client: TestClient, setup_roles: None) 
         headers=auth_headers(2),
         json={"name": "Hacked"},
     )
-    assert res_non_member.status_code == 403
-    assert res_non_member.json() == {"detail": PROJECT_FORBIDDEN}
+    assert res_non_member.status_code == 404
+    assert res_non_member.json() == {"detail": PROJECT_NOT_FOUND}
 
     # Viewer (user 5) gets 403
     res_viewer = client.patch(
@@ -359,12 +354,12 @@ def test_delete_project_rbac(client: TestClient, setup_roles: None) -> None:
     ).json()
     proj_id = proj["id"]
 
-    # Non-member (user 2) gets 403
+    # Non-member (user 2) gets 404
     assert (
         client.delete(
             f"/api/v1/projects/{proj_id}", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
 
     # Viewer (user 5) gets 403
@@ -413,7 +408,7 @@ def test_admin_superuser_project_access(client: TestClient, setup_roles: None) -
         headers=auth_headers(3),
     )
     assert list_res.status_code == 200
-    assert any(p["id"] == proj_id for p in list_res.json())
+    assert any(p["id"] == proj_id for p in list_res.json()["items"])
 
     # 3. Get project
     get_res = client.get(
@@ -455,9 +450,9 @@ def test_cascade_delete_tasks_when_project_deleted(
 
     # Create task under this project
     task = client.post(
-        "/api/v1/tasks",
+        f"/api/v1/projects/{proj_id}/tasks",
         headers=auth_headers(1),
-        json={"title": "Cascade Task", "project_id": proj_id},
+        json={"title": "Cascade Task"},
     ).json()
     task_id = task["id"]
 
@@ -493,3 +488,19 @@ def test_cascade_delete_tasks_when_project_deleted(
             await engine.dispose()
 
     asyncio.run(_verify_task_deleted())
+
+
+def test_project_update_rejects_explicit_null(client: TestClient) -> None:
+    res_name = client.patch(
+        "/api/v1/projects/1",
+        headers=auth_headers(1),
+        json={"name": None},
+    )
+    assert res_name.status_code == 422
+
+    res_status = client.patch(
+        "/api/v1/projects/1",
+        headers=auth_headers(1),
+        json={"status": None},
+    )
+    assert res_status.status_code == 422

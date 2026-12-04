@@ -1,7 +1,8 @@
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 
+from app.api.params import ProjectID, TaskID
 from app.core.dependencies import CurrentUserDep, get_task_service
 from app.core.messages import (
     DATABASE_CONFLICT,
@@ -15,7 +16,6 @@ from app.core.messages import (
 from app.schemas.task import (
     ProjectTaskCreate,
     ProjectTaskQuery,
-    TaskCreate,
     TaskPage,
     TaskQuery,
     TaskRead,
@@ -25,8 +25,6 @@ from app.services.task import TaskService
 
 router = APIRouter(tags=["Tasks"])
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
-TaskID = Annotated[int, Path(gt=0, description="Task ID")]
-ProjectID = Annotated[int, Path(gt=0, description="Project ID")]
 
 
 @router.post(
@@ -50,7 +48,8 @@ async def create_project_task(
     background_tasks: BackgroundTasks,
 ) -> TaskRead:
     task = await service.create(
-        TaskCreate(**payload.model_dump(), project_id=project_id),
+        project_id,
+        payload,
         user=current_user,
         background_tasks=background_tasks,
     )
@@ -74,31 +73,6 @@ async def list_project_tasks(
     service: TaskServiceDep,
 ) -> TaskPage:
     return await service.list_by_project(project_id, query, current_user)
-
-
-@router.post(
-    "/tasks",
-    response_model=TaskRead,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a task",
-    responses={
-        400: {"description": PROJECT_ARCHIVED},
-        401: {"description": NOT_AUTHENTICATED},
-        403: {"description": PROJECT_FORBIDDEN},
-        404: {"description": "Related resource not found"},
-        409: {"description": DATABASE_CONFLICT},
-    },
-)
-async def create_task(
-    payload: TaskCreate,
-    current_user: CurrentUserDep,
-    service: TaskServiceDep,
-    background_tasks: BackgroundTasks,
-) -> TaskRead:
-    task = await service.create(
-        payload, user=current_user, background_tasks=background_tasks
-    )
-    return TaskRead.model_validate(task)
 
 
 @router.get(
@@ -142,7 +116,7 @@ async def get_task(
         400: {"description": PROJECT_ARCHIVED},
         401: {"description": NOT_AUTHENTICATED},
         403: {"description": TASK_FORBIDDEN},
-        404: {"description": "Task or assignee not found"},
+        404: {"description": TASK_NOT_FOUND},
         409: {"description": DATABASE_CONFLICT},
     },
 )

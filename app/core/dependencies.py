@@ -138,13 +138,22 @@ def get_task_repository(session: SessionDep) -> TaskRepository:
 
 def get_task_service(
     repository: Annotated[TaskRepository, Depends(get_task_repository)],
+    project_repository: Annotated[ProjectRepository, Depends(get_project_repository)],
+    user_repository: Annotated[UserRepository, Depends(get_user_repository)],
     workspace_repository: Annotated[
         WorkspaceRepository, Depends(get_workspace_repository)
     ],
     cache_service: Annotated[TaskCacheService, Depends(get_task_cache_service)],
     email_service: Annotated[EmailService, Depends(get_email_service)],
 ) -> TaskService:
-    return TaskService(repository, workspace_repository, cache_service, email_service)
+    return TaskService(
+        repository,
+        project_repository,
+        user_repository,
+        workspace_repository,
+        cache_service,
+        email_service,
+    )
 
 
 def get_label_repository(session: SessionDep) -> LabelRepository:

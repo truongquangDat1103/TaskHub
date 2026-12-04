@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import get_settings
-from app.core.security import hash_password
+from app.core.security import create_access_token, hash_password
 from app.db.session import create_database_engine
 from app.models import Base, Project, User, Workspace, WorkspaceMember
 from app.models.enums import WorkspaceRole
@@ -13,6 +13,11 @@ from app.models.enums import WorkspaceRole
 TEST_JWT_SECRET = "test-secret-key-with-at-least-32-bytes!"
 TEST_USER_PASSWORD = "StrongPassword123!"
 TEST_PASSWORD_HASH = hash_password(TEST_USER_PASSWORD)
+
+
+def auth_headers(user_id: int = 1) -> dict[str, str]:
+    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture(autouse=True)

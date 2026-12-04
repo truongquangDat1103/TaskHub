@@ -12,27 +12,19 @@ from app.core.messages import (
     LABEL_ALREADY_ATTACHED,
     LABEL_ALREADY_EXISTS,
     LABEL_DIFFERENT_PROJECT,
-    LABEL_FORBIDDEN,
     LABEL_NOT_FOUND,
     NOT_AUTHENTICATED,
     PROJECT_ARCHIVED,
-    PROJECT_FORBIDDEN,
     PROJECT_NOT_FOUND,
     TASK_FORBIDDEN,
     TASK_LABEL_NOT_FOUND,
     TASK_NOT_FOUND,
 )
-from app.core.security import create_access_token
 from app.db.session import create_database_engine
 from app.main import app
 from app.models import Project, Task, User, Workspace, WorkspaceMember
 from app.models.enums import ProjectStatus, UserRole, WorkspaceRole
-from tests.conftest import TEST_JWT_SECRET, TEST_PASSWORD_HASH
-
-
-def auth_headers(user_id: int) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import TEST_PASSWORD_HASH, auth_headers
 
 
 @pytest.fixture
@@ -199,7 +191,7 @@ def test_label_crud_and_validation(
     # List project 1 labels (viewer allowed)
     list_res = client.get("/api/v1/projects/1/labels", headers=auth_headers(6))
     assert list_res.status_code == 200
-    assert [label["name"] for label in list_res.json()] == ["Bug", "Feature"]
+    assert [label["name"] for label in list_res.json()["items"]] == ["Bug", "Feature"]
 
     # Update validation: reject explicit null, duplicate name
     assert (
@@ -278,24 +270,24 @@ def test_label_rbac_and_archived_project(
         headers=auth_headers(2),
         json={"name": "Hacked"},
     )
-    assert res_create_non.status_code == 403
-    assert res_create_non.json() == {"detail": PROJECT_FORBIDDEN}
+    assert res_create_non.status_code == 404
+    assert res_create_non.json() == {"detail": PROJECT_NOT_FOUND}
     assert (
         client.get("/api/v1/projects/1/labels", headers=auth_headers(2)).status_code
-        == 403
+        == 404
     )
     res_patch_non = client.patch(
         f"/api/v1/labels/{label['id']}",
         headers=auth_headers(2),
         json={"name": "Hacked"},
     )
-    assert res_patch_non.status_code == 403
-    assert res_patch_non.json() == {"detail": LABEL_FORBIDDEN}
+    assert res_patch_non.status_code == 404
+    assert res_patch_non.json() == {"detail": LABEL_NOT_FOUND}
     assert (
         client.delete(
             f"/api/v1/labels/{label['id']}", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
 
     # Viewer (user 6) can read, cannot write
@@ -400,13 +392,13 @@ def test_attach_detach_task_labels_and_cross_project_guard(
     assert res_missing_lbl.status_code == 404
     assert res_missing_lbl.json() == {"detail": LABEL_NOT_FOUND}
 
-    # Non-member & Viewer blocked from attaching -> 403
+    # Non-member blocked -> 404; Viewer blocked -> 403
     assert (
         client.post(
             f"/api/v1/tasks/{task1_id}/labels/{l_p1['id']}",
             headers=auth_headers(2),
         ).status_code
-        == 403
+        == 404
     )
     res_viewer = client.post(
         f"/api/v1/tasks/{task1_id}/labels/{l_p1['id']}",
@@ -441,7 +433,7 @@ def test_attach_detach_task_labels_and_cross_project_guard(
         client.get(
             f"/api/v1/tasks/{task1_id}/labels", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
     list_res = client.get(f"/api/v1/tasks/{task1_id}/labels", headers=auth_headers(6))
     assert list_res.status_code == 200
@@ -518,8 +510,8 @@ def test_comment_crud_rbac_and_ownership(
         headers=auth_headers(2),
         json={"content": "Outsider"},
     )
-    assert res_non.status_code == 403
-    assert res_non.json() == {"detail": COMMENT_FORBIDDEN}
+    assert res_non.status_code == 404
+    assert res_non.json() == {"detail": TASK_NOT_FOUND}
 
     res_viewer = client.post(
         f"/api/v1/tasks/{task1_id}/comments",
@@ -548,16 +540,16 @@ def test_comment_crud_rbac_and_ownership(
         json={"content": "Second comment"},
     ).json()
 
-    # Non-member cannot list comments -> 403; Viewer can list -> 200
+    # Non-member cannot list comments -> 404; Viewer can list -> 200
     assert (
         client.get(
             f"/api/v1/tasks/{task1_id}/comments", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
     list_res = client.get(f"/api/v1/tasks/{task1_id}/comments", headers=auth_headers(6))
     assert list_res.status_code == 200
-    assert [c["id"] for c in list_res.json()] == [c1["id"], c2["id"]]
+    assert [c["id"] for c in list_res.json()["items"]] == [c1["id"], c2["id"]]
 
     # Ownership on DELETE:
     # - Editor 2 cannot delete Editor 1's comment -> 403
@@ -578,7 +570,7 @@ def test_comment_crud_rbac_and_ownership(
         client.delete(
             f"/api/v1/comments/{c1['id']}", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
 
     # - Editor 1 can delete own comment -> 204
@@ -649,3 +641,46 @@ def test_comment_crud_rbac_and_ownership(
         ).status_code
         == 400
     )
+
+
+def test_patch_comment_author_only(client: TestClient) -> None:
+    assert (
+        client.post(
+            "/api/v1/workspaces/1/members",
+            headers=auth_headers(1),
+            json={"user_id": 2, "role": "EDITOR"},
+        ).status_code
+        == 201
+    )
+    task_res = client.post(
+        "/api/v1/projects/1/tasks",
+        headers=auth_headers(1),
+        json={"title": "Comment Edit Task"},
+    )
+    assert task_res.status_code == 201
+    task_id = task_res.json()["id"]
+
+    c_res = client.post(
+        f"/api/v1/tasks/{task_id}/comments",
+        headers=auth_headers(2),
+        json={"content": "Original comment"},
+    )
+    assert c_res.status_code == 201
+    comment_id = c_res.json()["id"]
+
+    # Author (user 2) can edit
+    patch_ok = client.patch(
+        f"/api/v1/comments/{comment_id}",
+        headers=auth_headers(2),
+        json={"content": "Edited comment"},
+    )
+    assert patch_ok.status_code == 200
+    assert patch_ok.json()["content"] == "Edited comment"
+
+    # Workspace OWNER (user 1) cannot edit another user's comment (moderation is delete-only)
+    patch_owner = client.patch(
+        f"/api/v1/comments/{comment_id}",
+        headers=auth_headers(1),
+        json={"content": "Hijacked"},
+    )
+    assert patch_owner.status_code == 403

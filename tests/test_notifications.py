@@ -3,16 +3,10 @@ from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
 from app.core.dependencies import get_email_service
-from app.core.security import create_access_token
 from app.main import app
 from app.models.enums import TaskPriority
 from app.services.email import EmailService
-from tests.conftest import TEST_JWT_SECRET
-
-
-def auth_headers(user_id: int = 1) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import auth_headers
 
 
 def test_background_task_sends_email_on_task_create(database_url: str) -> None:

@@ -9,7 +9,7 @@ Hệ thống quản lý công việc và dự án phân tầng (TaskHub) đượ
 ### 1. Quản Trị Hệ Thống & Xác Thực An Toàn (Authentication & Security)
 - **Cơ chế xác thực JWT:** Cấp phát Access Token và Refresh Token chuẩn HS256 với các claim kiểm soát chặt chẽ (`sub`, `exp`, `iat`, `jti`, `type`).
 - **Refresh Token Rotation & Reuse Detection:** Tự động xoay vòng token nguyên tử (atomic transaction) trong cơ sở dữ liệu. Khi phát hiện token cũ bị tái sử dụng, hệ thống lập tức thu hồi toàn bộ token family của tài khoản để chống tấn công đánh cắp phiên.
-- **Bảo mật mật khẩu:** Hash mật khẩu an toàn với thuật toán Bcrypt / Argon2, giới hạn độ dài chuẩn 72 bytes chống tấn công DoS, bảo toàn ký tự khoảng trắng người dùng nhập.
+- **Bảo mật mật khẩu:** Hash mật khẩu an toàn với thuật toán Bcrypt, giới hạn độ dài chuẩn 72 bytes chống tấn công DoS, bảo toàn ký tự khoảng trắng người dùng nhập.
 - **Vô hiệu hóa Token tức thì (`token_version`):** Thu hồi hiệu lực của toàn bộ Access Token đang lưu hành ngay khi người dùng đổi mật khẩu hoặc đăng xuất mà không cần chờ token hết hạn.
 - **Kiểm soát truy cập dựa trên vai trò (RBAC):** Phân quyền người dùng ở mức hệ thống (`ADMIN`, `MEMBER`).
 

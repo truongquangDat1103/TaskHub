@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,6 +24,7 @@ from app.core.security import (
     decode_refresh_token,
     hash_password,
     hash_token,
+    utcnow,
     verify_password,
     verify_password_dummy,
 )
@@ -94,9 +95,7 @@ class AuthService:
             expires_delta=timedelta(days=self.settings.refresh_token_expire_days),
         )
         token_hash = hash_token(refresh_token)
-        expires_at = datetime.now(UTC) + timedelta(
-            days=self.settings.refresh_token_expire_days
-        )
+        expires_at = utcnow() + timedelta(days=self.settings.refresh_token_expire_days)
         await self.token_repository.create(
             RefreshToken(
                 user_id=user.id,
@@ -139,7 +138,7 @@ class AuthService:
                 await self._revoke_family_and_fail(token_record.user_id)
             raise AuthenticationException(INVALID_TOKEN)
 
-        now = datetime.now(UTC)
+        now = utcnow()
         expires_at = token_record.expires_at
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
@@ -169,7 +168,7 @@ class AuthService:
             algorithm=algorithm,
         )
         token_hash = hash_token(refresh_token)
-        now = datetime.now(UTC)
+        now = utcnow()
         revoked = await self.token_repository.revoke_active_by_hash(
             token_hash, now, reason=RevokeReason.LOGOUT
         )

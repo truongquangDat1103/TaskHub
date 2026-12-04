@@ -16,11 +16,13 @@ from app.core.messages import (
 )
 from app.models import Project, Task, User
 from app.models.enums import TaskStatus, UserRole
+from app.repositories.project import ProjectRepository
 from app.repositories.task import TaskRepository
+from app.repositories.user import UserRepository
 from app.repositories.workspace import WorkspaceRepository
 from app.schemas.task import (
+    ProjectTaskCreate,
     ProjectTaskQuery,
-    TaskCreate,
     TaskPage,
     TaskQuery,
     TaskRead,
@@ -35,17 +37,21 @@ class TaskService:
     def __init__(
         self,
         repository: TaskRepository,
+        project_repository: ProjectRepository,
+        user_repository: UserRepository,
         workspace_repository: WorkspaceRepository,
         cache_service: TaskCacheService | None = None,
         email_service: EmailService | None = None,
     ) -> None:
         self.repository = repository
+        self.project_repository = project_repository
+        self.user_repository = user_repository
         self.workspace_repository = workspace_repository
-        self.cache_service = cache_service or TaskCacheService()
-        self.email_service = email_service or EmailService()
+        self.cache_service = cache_service
+        self.email_service = email_service
 
     async def _require_project(self, project_id: int) -> Project:
-        project = await self.repository.get_project(project_id)
+        project = await self.project_repository.get(project_id)
         if project is None:
             raise NotFoundException(PROJECT_NOT_FOUND)
         return project
@@ -56,6 +62,7 @@ class TaskService:
         user: User,
         *,
         write: bool = False,
+        not_found_message: str = PROJECT_NOT_FOUND,
         forbidden_message: str = PROJECT_FORBIDDEN,
     ) -> None:
         await require_project_access(
@@ -63,6 +70,7 @@ class TaskService:
             project,
             user,
             write=write,
+            not_found_message=not_found_message,
             forbidden_message=forbidden_message,
         )
 
@@ -73,28 +81,41 @@ class TaskService:
         if user.role != UserRole.ADMIN:
             project = await self._require_project(task.project_id)
             await self._check_project_access(
-                project, user, write=False, forbidden_message=TASK_FORBIDDEN
+                project,
+                user,
+                write=False,
+                not_found_message=TASK_NOT_FOUND,
+                forbidden_message=TASK_FORBIDDEN,
             )
         return task
 
     async def create(
         self,
-        payload: TaskCreate,
+        project_id: int,
+        payload: ProjectTaskCreate,
         user: User,
         background_tasks: BackgroundTasks | None = None,
     ) -> Task:
-        project = await self._require_project(payload.project_id)
+        project = await self._require_project(project_id)
         await self._check_project_access(project, user, write=True)
         assignee = await self.check_assignee(payload.assignee_id, project.workspace_id)
         task = await self.repository.create(
             Task(
                 **payload.model_dump(),
+                project_id=project_id,
                 created_by=user.id,
                 status=TaskStatus.TODO,
             )
         )
-        await self.cache_service.invalidate_project_tasks(payload.project_id)
-        if background_tasks is not None and assignee is not None and assignee.email:
+        if self.cache_service is not None:
+            await self.repository.session.commit()
+            await self.cache_service.invalidate_project_tasks(project_id)
+        if (
+            background_tasks is not None
+            and self.email_service is not None
+            and assignee is not None
+            and assignee.email
+        ):
             background_tasks.add_task(
                 self.email_service.send_task_assigned_email,
                 to_email=assignee.email,
@@ -124,12 +145,14 @@ class TaskService:
     ) -> TaskPage:
         project = await self._require_project(project_id)
         await self._check_project_access(project, user, write=False)
-        cached = await self.cache_service.get_project_tasks(project_id, query)
-        if cached is not None:
-            return cached
+        if self.cache_service is not None:
+            cached = await self.cache_service.get_project_tasks(project_id, query)
+            if cached is not None:
+                return cached
         task_query = TaskQuery(**query.model_dump(), project_id=project_id)
         page = await self.list(task_query, user)
-        await self.cache_service.set_project_tasks(project_id, query, page)
+        if self.cache_service is not None:
+            await self.cache_service.set_project_tasks(project_id, query, page)
         return page
 
     async def update(
@@ -144,7 +167,11 @@ class TaskService:
             raise NotFoundException(TASK_NOT_FOUND)
         project = await self._require_project(task.project_id)
         await self._check_project_access(
-            project, user, write=True, forbidden_message=TASK_FORBIDDEN
+            project,
+            user,
+            write=True,
+            not_found_message=TASK_NOT_FOUND,
+            forbidden_message=TASK_FORBIDDEN,
         )
         values = payload.model_dump(exclude_unset=True)
         old_assignee_id = task.assignee_id
@@ -156,9 +183,12 @@ class TaskService:
         if not values:
             return task
         updated = await self.repository.update(task, values)
-        await self.cache_service.invalidate_project_tasks(task.project_id)
+        if self.cache_service is not None:
+            await self.repository.session.commit()
+            await self.cache_service.invalidate_project_tasks(task.project_id)
         if (
             background_tasks is not None
+            and self.email_service is not None
             and "assignee_id" in values
             and values["assignee_id"] is not None
             and values["assignee_id"] != old_assignee_id
@@ -181,18 +211,24 @@ class TaskService:
             raise NotFoundException(TASK_NOT_FOUND)
         project = await self._require_project(task.project_id)
         await self._check_project_access(
-            project, user, write=True, forbidden_message=TASK_FORBIDDEN
+            project,
+            user,
+            write=True,
+            not_found_message=TASK_NOT_FOUND,
+            forbidden_message=TASK_FORBIDDEN,
         )
         project_id = task.project_id
         await self.repository.delete(task)
-        await self.cache_service.invalidate_project_tasks(project_id)
+        if self.cache_service is not None:
+            await self.repository.session.commit()
+            await self.cache_service.invalidate_project_tasks(project_id)
 
     async def check_assignee(
         self, assignee_id: int | None, workspace_id: int
     ) -> User | None:
         if assignee_id is None:
             return None
-        assignee = await self.repository.session.get(User, assignee_id)
+        assignee = await self.user_repository.get(assignee_id)
         if assignee is None:
             raise NotFoundException(ASSIGNEE_NOT_FOUND)
         role = await self.workspace_repository.get_effective_role(

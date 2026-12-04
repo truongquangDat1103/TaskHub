@@ -9,11 +9,9 @@ from app.core.messages import (
     ASSIGNEE_NOT_FOUND,
     ASSIGNEE_NOT_WORKSPACE_MEMBER,
     PROJECT_ARCHIVED,
-    PROJECT_FORBIDDEN,
     PROJECT_NOT_FOUND,
-    TASK_FORBIDDEN,
+    TASK_NOT_FOUND,
 )
-from app.core.security import create_access_token
 from app.db.session import create_database_engine
 from app.main import app
 from app.models import Project, User, Workspace, WorkspaceMember
@@ -24,12 +22,7 @@ from app.models.enums import (
     UserRole,
     WorkspaceRole,
 )
-from tests.conftest import TEST_JWT_SECRET, TEST_PASSWORD_HASH
-
-
-def auth_headers(user_id: int) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import TEST_PASSWORD_HASH, auth_headers
 
 
 @pytest.fixture
@@ -171,24 +164,17 @@ def test_task_rbac_and_workspace_isolation(
             headers=auth_headers(2),
             json={"title": "Sneak"},
         ).status_code
-        == 403
+        == 404
     )
-    res_post_flat = client.post(
-        "/api/v1/tasks",
-        headers=auth_headers(2),
-        json={"title": "Sneak", "project_id": 1},
-    )
-    assert res_post_flat.status_code == 403
-    assert res_post_flat.json() == {"detail": PROJECT_FORBIDDEN}
 
     assert (
         client.get("/api/v1/projects/1/tasks", headers=auth_headers(2)).status_code
-        == 403
+        == 404
     )
 
     res_get = client.get(f"/api/v1/tasks/{task_id}", headers=auth_headers(2))
-    assert res_get.status_code == 403
-    assert res_get.json() == {"detail": TASK_FORBIDDEN}
+    assert res_get.status_code == 404
+    assert res_get.json() == {"detail": TASK_NOT_FOUND}
 
     assert (
         client.patch(
@@ -196,11 +182,11 @@ def test_task_rbac_and_workspace_isolation(
             headers=auth_headers(2),
             json={"title": "Hacked"},
         ).status_code
-        == 403
+        == 404
     )
     assert (
         client.delete(f"/api/v1/tasks/{task_id}", headers=auth_headers(2)).status_code
-        == 403
+        == 404
     )
 
     # /api/v1/tasks only returns tasks from user's workspaces

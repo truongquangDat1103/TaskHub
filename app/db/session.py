@@ -7,10 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 
 def create_database_engine(database_url: str) -> AsyncEngine:
-    connect_args: dict[str, str | int] = {}
-    if database_url.startswith("mysql+aiomysql:"):
-        connect_args["init_command"] = "SET time_zone = '+00:00'"
-        connect_args["connect_timeout"] = 10
+    connect_args: dict[str, Any] = {}
+    if database_url.startswith("postgresql+asyncpg:"):
+        connect_args["timeout"] = 10
+        connect_args["server_settings"] = {"timezone": "UTC"}
     engine = create_async_engine(
         database_url,
         pool_pre_ping=True,

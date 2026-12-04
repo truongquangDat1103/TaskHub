@@ -1,10 +1,11 @@
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.constants import DEFAULT_PAGE_SIZE
-from app.models import Project, Task, User, Workspace, WorkspaceMember
+from app.models import Project, Task, Workspace, WorkspaceMember
 from app.models.enums import TaskPriority, TaskStatus
 from app.repositories.base import BaseRepository
 
@@ -13,14 +14,24 @@ class TaskRepository(BaseRepository[Task]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(Task, session)
 
-    async def project_exists(self, project_id: int) -> bool:
-        return await self.session.get(Project, project_id) is not None
+    async def get(self, identifier: int) -> Task | None:
+        statement = (
+            select(Task).options(selectinload(Task.labels)).where(Task.id == identifier)
+        )
+        return await self.session.scalar(statement)
 
-    async def get_project(self, project_id: int) -> Project | None:
-        return await self.session.get(Project, project_id)
+    async def create(self, instance: Task) -> Task:
+        self.session.add(instance)
+        await self.session.flush()
+        created = await self.get(instance.id)
+        assert created is not None
+        return created
 
-    async def user_exists(self, user_id: int) -> bool:
-        return await self.session.get(User, user_id) is not None
+    async def update(self, instance: Task, values: Any) -> Task:
+        await super().update(instance, values)
+        updated = await self.get(instance.id)
+        assert updated is not None
+        return updated
 
     async def search(
         self,
@@ -58,6 +69,17 @@ class TaskRepository(BaseRepository[Task]):
             filters.append(Task.priority == priority)
         if assignee_id is not None:
             filters.append(Task.assignee_id == assignee_id)
-        return await self.list(*filters, page=page, limit=limit), await self.count(
-            *filters
+
+        count_stmt = select(func.count()).select_from(Task).where(*filters)
+        total = (await self.session.execute(count_stmt)).scalar_one()
+
+        statement = (
+            select(Task)
+            .options(selectinload(Task.labels))
+            .where(*filters)
+            .order_by(Task.id)
+            .offset((page - 1) * limit)
+            .limit(limit)
         )
+        items = list(await self.session.scalars(statement))
+        return items, total

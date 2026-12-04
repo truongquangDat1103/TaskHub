@@ -1,7 +1,8 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.api.params import LabelID, ProjectID, TaskID
 from app.core.dependencies import CurrentUserDep, get_label_service
 from app.core.messages import (
     DATABASE_CONFLICT,
@@ -18,15 +19,18 @@ from app.core.messages import (
     TASK_LABEL_NOT_FOUND,
     TASK_NOT_FOUND,
 )
-from app.models import Label
-from app.schemas.label import LabelCreate, LabelRead, LabelUpdate, TaskLabelRead
+from app.schemas.label import (
+    LabelCreate,
+    LabelPage,
+    LabelRead,
+    LabelUpdate,
+    TaskLabelRead,
+)
+from app.schemas.pagination import PaginationParams
 from app.services.label import LabelService
 
 router = APIRouter(tags=["Labels"])
 LabelServiceDep = Annotated[LabelService, Depends(get_label_service)]
-ProjectID = Annotated[int, Path(gt=0, description="Project ID")]
-LabelID = Annotated[int, Path(gt=0, description="Label ID")]
-TaskID = Annotated[int, Path(gt=0, description="Task ID")]
 
 
 @router.post(
@@ -47,13 +51,14 @@ async def create_label(
     payload: LabelCreate,
     current_user: CurrentUserDep,
     service: LabelServiceDep,
-) -> Label:
-    return await service.create(project_id, payload, current_user)
+) -> LabelRead:
+    label = await service.create(project_id, payload, current_user)
+    return LabelRead.model_validate(label)
 
 
 @router.get(
     "/projects/{project_id}/labels",
-    response_model=list[LabelRead],
+    response_model=LabelPage,
     summary="List labels in project",
     responses={
         401: {"description": NOT_AUTHENTICATED},
@@ -63,10 +68,11 @@ async def create_label(
 )
 async def list_project_labels(
     project_id: ProjectID,
+    pagination: Annotated[PaginationParams, Query()],
     current_user: CurrentUserDep,
     service: LabelServiceDep,
-) -> list[Label]:
-    return await service.list_by_project(project_id, current_user)
+) -> LabelPage:
+    return await service.list_by_project(project_id, pagination, current_user)
 
 
 @router.patch(
@@ -86,8 +92,9 @@ async def update_label(
     payload: LabelUpdate,
     current_user: CurrentUserDep,
     service: LabelServiceDep,
-) -> Label:
-    return await service.update(label_id, payload, current_user)
+) -> LabelRead:
+    label = await service.update(label_id, payload, current_user)
+    return LabelRead.model_validate(label)
 
 
 @router.delete(
@@ -124,8 +131,9 @@ async def list_task_labels(
     task_id: TaskID,
     current_user: CurrentUserDep,
     service: LabelServiceDep,
-) -> list[Label]:
-    return await service.list_for_task(task_id, current_user)
+) -> list[LabelRead]:
+    labels = await service.list_for_task(task_id, current_user)
+    return [LabelRead.model_validate(label) for label in labels]
 
 
 @router.post(

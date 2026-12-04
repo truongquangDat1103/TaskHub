@@ -9,17 +9,11 @@ from app.core.messages import (
     MEMBER_ALREADY_EXISTS,
     MEMBER_NOT_FOUND,
     USER_NOT_FOUND,
-    WORKSPACE_FORBIDDEN,
+    WORKSPACE_NOT_FOUND,
 )
-from app.core.security import create_access_token
 from app.main import app
 from app.models.enums import UserRole, WorkspaceRole
-from tests.conftest import TEST_JWT_SECRET
-
-
-def auth_headers(user_id: int) -> dict[str, str]:
-    token = create_access_token(subject=user_id, secret_key=TEST_JWT_SECRET)
-    return {"Authorization": f"Bearer {token}"}
+from tests.conftest import auth_headers
 
 
 @pytest.fixture
@@ -131,8 +125,8 @@ def test_get_workspace_access_control(client: TestClient) -> None:
 
     # User 2 (not a member) gets 403
     res_u2 = client.get("/api/v1/workspaces/1", headers=auth_headers(2))
-    assert res_u2.status_code == 403
-    assert res_u2.json() == {"detail": WORKSPACE_FORBIDDEN}
+    assert res_u2.status_code == 404
+    assert res_u2.json() == {"detail": WORKSPACE_NOT_FOUND}
 
     # Non-existent workspace gets 404
     assert (
@@ -155,7 +149,7 @@ def test_update_workspace(client: TestClient) -> None:
             headers=auth_headers(2),
             json={"name": "Hacked Name"},
         ).status_code
-        == 403
+        == 404
     )
 
     # Owner updates name
@@ -200,7 +194,7 @@ def test_delete_workspace(client: TestClient) -> None:
             f"/api/v1/workspaces/{ws['id']}",
             headers=auth_headers(2),
         ).status_code
-        == 403
+        == 404
     )
 
     # Owner deletes
@@ -231,13 +225,13 @@ def test_workspace_membership_workflow(client: TestClient) -> None:
     # 1. User 2 is not yet a member
     assert (
         client.get(f"/api/v1/workspaces/{ws_id}", headers=auth_headers(2)).status_code
-        == 403
+        == 404
     )
     assert (
         client.get(
             f"/api/v1/workspaces/{ws_id}/members", headers=auth_headers(2)
         ).status_code
-        == 403
+        == 404
     )
 
     # 2. Non-owner (User 2) cannot add member
@@ -247,7 +241,7 @@ def test_workspace_membership_workflow(client: TestClient) -> None:
             headers=auth_headers(2),
             json={"user_id": 2, "role": "EDITOR"},
         ).status_code
-        == 403
+        == 404
     )
 
     # 3. Owner adds User 2 as EDITOR
@@ -337,7 +331,7 @@ def test_workspace_membership_workflow(client: TestClient) -> None:
     # User 2 no longer has access
     assert (
         client.get(f"/api/v1/workspaces/{ws_id}", headers=auth_headers(2)).status_code
-        == 403
+        == 404
     )
 
     # 12. Removing non-existent member returns 404
@@ -471,5 +465,5 @@ def test_remove_member_checks_permission_before_member_existence(
         "/api/v1/workspaces/1/members/999",
         headers=auth_headers(2),
     )
-    assert res.status_code == 403
-    assert res.json() == {"detail": WORKSPACE_FORBIDDEN}
+    assert res.status_code == 404
+    assert res.json() == {"detail": WORKSPACE_NOT_FOUND}
